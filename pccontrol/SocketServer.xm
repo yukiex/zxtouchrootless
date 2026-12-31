@@ -3,7 +3,6 @@
 #include "Runner.h"
 #include "Video/ZXVideoStreamer.h"
 #include <errno.h>
-#include <poll.h>
 #include <time.h>
 #import <os/lock.h>
 
@@ -563,11 +562,22 @@ static int zxWriteBufferLocked(ZXSocketConnection *connection,
                                CFIndex length,
                                BOOL *shouldCloseOut)
 {
-    int fd = connection.fd;
-    if (fd < 0) {
+    // Write through the CFWriteStream, not raw send() on the fd.
+    // Regression (fork, 2026-12-31): the post-v1.1.0 rewrite sent with
+    // send(fd, ..., MSG_DONTWAIT) + poll(POLLOUT) while the paired
+    // CFReadStream/CFWriteStream still own the descriptor. Large payloads
+    // (screenshot JPEG ~950 KB) were truncated at roughly the socket send
+    // buffer size (131-245 KB observed, loopback and LAN) and the
+    // connection was torn down mid-transfer. The v1.1.0 code wrote via
+    // CFWriteStreamWrite and transferred the same payload reliably, so
+    // restore that path (chunked, with a no-progress timeout) while
+    // keeping the connection registry / writeLock / teardown logic.
+    CFWriteStreamRef stream = connection.writeStream;
+    if (!stream) {
         return -1;
     }
 
+    const CFIndex kChunkSize = 64 * 1024;
     CFIndex totalWritten = 0;
     double lastProgressTime = zxMonotonicSeconds();
 
@@ -576,63 +586,42 @@ static int zxWriteBufferLocked(ZXSocketConnection *connection,
             return -1;
         }
 
-        ssize_t written = send(fd,
-                               data + totalWritten,
-                               (size_t)(length - totalWritten),
-                               MSG_DONTWAIT);
+        CFIndex remaining = length - totalWritten;
+        CFIndex chunk = remaining > kChunkSize ? kChunkSize : remaining;
+        CFIndex written = CFWriteStreamWrite(stream, data + totalWritten, chunk);
+
         if (written > 0) {
-            totalWritten += (CFIndex)written;
+            totalWritten += written;
             lastProgressTime = zxMonotonicSeconds();
             continue;
         }
 
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
-
-        if (written == 0 || (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) {
-            // The socket send buffer is temporarily full. Wait for writability
-            // in bounded slices so our monotonic no-progress timeout and
-            // concurrent close notifications are always honored promptly.
-            double elapsed = zxMonotonicSeconds() - lastProgressTime;
-            double remaining = kZXSocketWriteNoProgressTimeoutSeconds - elapsed;
-            if (remaining <= 0.0) {
+        if (written == 0) {
+            // Back-pressure: stream cannot accept bytes right now. Routine
+            // for screenshot-sized payloads; wait briefly and retry until
+            // the no-progress timeout expires.
+            CFStreamStatus status = CFWriteStreamGetStatus(stream);
+            if (status == kCFStreamStatusError || status == kCFStreamStatusClosed ||
+                status == kCFStreamStatusNotOpen) {
+                NSLog(@"com.zjx.springboard: socket closed after %ld/%ld bytes (status %ld)",
+                      (long)totalWritten, (long)length, (long)status);
+                if (shouldCloseOut) *shouldCloseOut = YES;
+                return -1;
+            }
+            if (zxMonotonicSeconds() - lastProgressTime >
+                kZXSocketWriteNoProgressTimeoutSeconds) {
                 NSLog(@"com.zjx.springboard: socket write timed out after %ld/%ld bytes",
                       (long)totalWritten, (long)length);
                 if (shouldCloseOut) *shouldCloseOut = YES;
                 return -1;
             }
-
-            int waitMs = (int)(remaining * 1000.0);
-            if (waitMs > 100) waitMs = 100;
-            if (waitMs < 1) waitMs = 1;
-
-            struct pollfd pfd;
-            pfd.fd = fd;
-            pfd.events = POLLOUT;
-            pfd.revents = 0;
-
-            int pollRc = poll(&pfd, 1, waitMs);
-            if (pollRc < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-                NSLog(@"com.zjx.springboard: socket poll failed after %ld/%ld bytes (errno %d)",
-                      (long)totalWritten, (long)length, errno);
-                if (shouldCloseOut) *shouldCloseOut = YES;
-                return -1;
-            }
-            if (pollRc > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
-                NSLog(@"com.zjx.springboard: socket disconnected during write after %ld/%ld bytes (revents 0x%x)",
-                      (long)totalWritten, (long)length, (unsigned int)pfd.revents);
-                if (shouldCloseOut) *shouldCloseOut = YES;
-                return -1;
-            }
+            usleep(2000);
             continue;
         }
 
-        NSLog(@"com.zjx.springboard: socket write failed after %ld/%ld bytes (errno %d)",
-              (long)totalWritten, (long)length, errno);
+        CFStreamError error = CFWriteStreamGetError(stream);
+        NSLog(@"com.zjx.springboard: socket write failed after %ld/%ld bytes (domain: %ld, error: %d)",
+              (long)totalWritten, (long)length, (long)error.domain, (int)error.error);
         if (shouldCloseOut) *shouldCloseOut = YES;
         return -1;
     }
