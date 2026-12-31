@@ -5,6 +5,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 
 NSDictionary* getRGBFromRawData(UInt8 *eventData, NSError **error);
+NSString* getRGBMultiFromRawData(UInt8 *eventData, NSError **error);
 NSString* searchRGBFromRawData(UInt8 *eventData, NSError **error);
 
 @interface ColorPicker : NSObject
@@ -13,6 +14,8 @@ NSString* searchRGBFromRawData(UInt8 *eventData, NSError **error);
 }
 + (NSString*)searchRGBFromCGImageRef:(CGImageRef)img region:(CGRect)region redMin:(int)redMin redMax:(int)redMax greenMin:(int)greenMin greenMax:(int)greenMax blueMin:(int)blueMin blueMax:(int)blueMax skip:(int)skip;
 + (NSDictionary *)colorAtPositionFromCGImage:(CGImageRef)img x:(int)x andY:(int)y;
++ (NSString*)searchRGBMultiFromCGImageRef:(CGImageRef)img region:(CGRect)region redMin:(int)redMin redMax:(int)redMax greenMin:(int)greenMin greenMax:(int)greenMax blueMin:(int)blueMin blueMax:(int)blueMax skip:(int)skip limit:(int)limit;
++ (NSString *)colorsAtPositionsFromCGImage:(CGImageRef)img points:(NSArray *)points;
 
 @end
 

@@ -4,6 +4,8 @@
 #import <mach/mach.h>
 
 #define COLOR_SEARCHER_SEARCH_SINGLE_POINT 1
+#define COLOR_SEARCHER_SEARCH_MULTI_POINT 2
+#define COLOR_PICKER_MULTI_MAX_POINTS 1000
 
 NSDictionary* getRGBFromRawData(UInt8 *eventData, NSError **error)
 {
@@ -30,18 +32,60 @@ NSDictionary* getRGBFromRawData(UInt8 *eventData, NSError **error)
 
 }
 
+
+NSString* getRGBMultiFromRawData(UInt8 *eventData, NSError **error)
+{
+    NSArray *data = [[NSString stringWithFormat:@"%s", eventData] componentsSeparatedByString:@";;"];
+    if ([data count] < 1)
+    {
+        *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:@"-1;;Unable to pick colors. The data format should be \"count;;x1;;y1;;x2;;y2;;...\"\r\n"}];
+        return @"";
+    }
+    int count = [data[0] intValue];
+    if (count <= 0 || count > COLOR_PICKER_MULTI_MAX_POINTS || [data count] < (NSUInteger)(1 + count * 2))
+    {
+        *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"-1;;Unable to pick colors. Count should be between 1 and %d and followed by count pairs of x;;y. Your count: %d\r\n", COLOR_PICKER_MULTI_MAX_POINTS, count]}];
+        return @"";
+    }
+
+    NSMutableArray *points = [NSMutableArray arrayWithCapacity:count];
+    for (int i = 0; i < count; i++)
+    {
+        int x = [data[1 + i * 2] intValue];
+        int y = [data[2 + i * 2] intValue];
+        [points addObject:@[@(x), @(y)]];
+    }
+
+    CGImageRef screen = [Screen createScreenShotCGImageRef];
+    if (!screen) {
+        *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999
+                                userInfo:@{NSLocalizedDescriptionKey:@"-1;;Unable to capture screenshot for color picker.\r\n"}];
+        return @"";
+    }
+
+    NSString *result = [ColorPicker colorsAtPositionsFromCGImage:screen points:points];
+    CGImageRelease(screen);
+    if (!result)
+    {
+        *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999
+                                userInfo:@{NSLocalizedDescriptionKey:@"-1;;Unable to pick colors. Internal error!\r\n"}];
+        return @"";
+    }
+    return result;
+}
+
 NSString* searchRGBFromRawData(UInt8 *eventData, NSError **error)
 {
     NSArray *data = [[NSString stringWithFormat:@"%s", eventData] componentsSeparatedByString:@";;"];
     
     int searchType = [data[0] intValue];
     
-    if (searchType == COLOR_SEARCHER_SEARCH_SINGLE_POINT)
+    if (searchType == COLOR_SEARCHER_SEARCH_SINGLE_POINT || searchType == COLOR_SEARCHER_SEARCH_MULTI_POINT)
     {
         
-        if ([data count] < 12)
+        if ([data count] < (NSUInteger)(searchType == COLOR_SEARCHER_SEARCH_MULTI_POINT ? 13 : 12))
         {
-            *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:@"-1;;Unable to search color. The data format should be \"searchtype;;x;;y;;width;;height;;redMin;;redMax;;greenMin;;greenMax;;blueMin;;blueMax;;skip\"\r\n"}];
+            *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:@"-1;;Unable to search color. The data format should be \"searchtype;;x;;y;;width;;height;;redMin;;redMax;;greenMin;;greenMax;;blueMin;;blueMax;;skip[;;limit for searchtype 2]\"\r\n"}];
             return @"";
         }
         CGImageRef screen = [Screen createScreenShotCGImageRef];
@@ -67,44 +111,61 @@ NSString* searchRGBFromRawData(UInt8 *eventData, NSError **error)
         int blueMin =  [data[9] intValue];
         int blueMax =  [data[10] intValue];
         int skip =  [data[11] intValue];
+        int limit = (searchType == COLOR_SEARCHER_SEARCH_MULTI_POINT) ? [data[12] intValue] : 0;
 
         if (x > screenWidth)
         {
             *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"-1;;The range of the x coordinate should be less than the width of your screen. The width of your screen is %d. Your x: %d\r\n", screenWidth, x]}];
             NSLog(@"com.zjx.springboard: %@", *error);
+            CGImageRelease(screen);
             return @"";
         }
         if (y > screenHeight)
         {
             *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"-1;;The range of the y coordinate should be less than the height of your screen. The height of your screen is %d. Your y: %d\r\n", screenHeight, y]}];
             NSLog(@"com.zjx.springboard: %@", *error);
+            CGImageRelease(screen);
             return @"";
         }
         if (redMax < 0 || redMin < 0 || redMax > 255 || redMin > 255 || redMax < redMin)
         {
             *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"-1;;Max red rgb and min reb rgb should <= 255  && >= 0 and max red rgb should be <= red min rgb. You redMax: %d, redMin: %d\r\n", redMax, redMin]}];
             NSLog(@"com.zjx.springboard: %@", *error);
+            CGImageRelease(screen);
             return @"";
         }
         if (greenMax < 0 || greenMin < 0 || greenMax > 255 || greenMin > 255 || greenMax < greenMin)
         {
             *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"-1;;Max green rgb and min green rgb should <= 255 && >= 0 and max green rgb should be <= green min rgb. You greenMax: %d, greenMin: %d\r\n", greenMax, greenMin]}];
             NSLog(@"com.zjx.springboard: %@", *error);
+            CGImageRelease(screen);
             return @"";
         }
         if (blueMax < 0 || blueMin < 0 || blueMax > 255 || blueMin > 255 || blueMax < blueMin)
         {
             *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"-1;;Max blue rgb and min blue rgb should <= 255 && >= 0  and max blue rgb should be <= blue min rgb. You blueMax: %d, blueMin: %d\r\n", blueMax, blueMin]}];
             NSLog(@"com.zjx.springboard: %@", *error);
+            CGImageRelease(screen);
             return @"";
         }
         if (skip < 0)
         {
             *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"-1;;Skip cannot be negative\r\n", skip]}];
             NSLog(@"com.zjx.springboard: %@", *error);
+            CGImageRelease(screen);
             return @"";
         }
 
+        if (x < 0)
+        {
+            width += x;
+            x = 0;
+        }
+        if (y < 0)
+        {
+            height += y;
+            y = 0;
+        }
         if (width <= 0 || x + width > screenWidth)
         {
             width = screenWidth - x;
@@ -114,8 +175,21 @@ NSString* searchRGBFromRawData(UInt8 *eventData, NSError **error)
             height = screenHeight - y;
         }
     
-        NSString *result = [ColorPicker searchRGBFromCGImageRef:screen region:CGRectMake(x, y, width, height) redMin:redMin redMax:redMax greenMin:greenMin greenMax:greenMax blueMin:blueMin blueMax:blueMax skip:skip];
+        NSString *result;
+        if (searchType == COLOR_SEARCHER_SEARCH_MULTI_POINT)
+        {
+            result = [ColorPicker searchRGBMultiFromCGImageRef:screen region:CGRectMake(x, y, width, height) redMin:redMin redMax:redMax greenMin:greenMin greenMax:greenMax blueMin:blueMin blueMax:blueMax skip:skip limit:limit];
+        }
+        else
+        {
+            result = [ColorPicker searchRGBFromCGImageRef:screen region:CGRectMake(x, y, width, height) redMin:redMin redMax:redMax greenMin:greenMin greenMax:greenMax blueMin:blueMin blueMax:blueMax skip:skip];
+        }
         CGImageRelease(screen);
+        if (!result)
+        {
+            *error = [NSError errorWithDomain:@"com.zjx.zxtouchsp" code:999 userInfo:@{NSLocalizedDescriptionKey:@"-1;;Unable to search color. Internal error!\r\n"}];
+            return @"";
+        }
 
         return result;
     }
@@ -127,6 +201,47 @@ NSString* searchRGBFromRawData(UInt8 *eventData, NSError **error)
     }
 }
 
+
+
+// Render a region of img into a newly malloc'ed RGBA buffer (4 bytes per
+// pixel, row 0 is the top of the region, same layout searchRGBFromCGImageRef
+// reads). Caller frees the buffer. Returns NULL on failure.
+static unsigned char *renderImageRegionToBuffer(CGImageRef img, CGRect region, int width, int height)
+{
+    if (width <= 0 || height <= 0)
+    {
+        return NULL;
+    }
+    CGImageRef imageRef = CGImageCreateWithImageInRect(img, region);
+    if (!imageRef)
+    {
+        return NULL;
+    }
+    int bytesPerRow = 4 * width;
+    size_t totalBufferBytes = (size_t)bytesPerRow * (size_t)height;
+    unsigned char *buffer = (unsigned char *)malloc(totalBufferBytes);
+    if (!buffer)
+    {
+        CGImageRelease(imageRef);
+        return NULL;
+    }
+    memset(buffer, 0, totalBufferBytes);
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGBitmapInfo bitmapInfo = kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
+    CGContextRef context = CGBitmapContextCreate(buffer, width, height, 8, bytesPerRow, colorSpace, bitmapInfo);
+    CGColorSpaceRelease(colorSpace);
+    if (!context)
+    {
+        free(buffer);
+        CGImageRelease(imageRef);
+        return NULL;
+    }
+    CGContextDrawImage(context, CGRectMake(0.f, 0.f, width, height), imageRef);
+    CGImageRelease(imageRef);
+    CGContextRelease(context);
+    return buffer;
+}
 
 @implementation ColorPicker
 {
@@ -262,5 +377,79 @@ NSString* searchRGBFromRawData(UInt8 *eventData, NSError **error)
 
 
 
+
+
++ (NSString *)colorsAtPositionsFromCGImage:(CGImageRef)img points:(NSArray *)points {
+    int width = (int)CGImageGetWidth(img);
+    int height = (int)CGImageGetHeight(img);
+    unsigned char *buffer = renderImageRegionToBuffer(img, CGRectMake(0, 0, width, height), width, height);
+    if (!buffer)
+    {
+        return nil;
+    }
+
+    NSMutableString *result = [NSMutableString string];
+    for (NSUInteger i = 0; i < [points count]; i++)
+    {
+        int x = [points[i][0] intValue];
+        int y = [points[i][1] intValue];
+        if (i > 0)
+        {
+            [result appendString:@";;"];
+        }
+        if (x < 0 || x >= width || y < 0 || y >= height)
+        {
+            [result appendString:@"-1;;-1;;-1"];
+            continue;
+        }
+        size_t baseAddress = ((size_t)y * (size_t)width + (size_t)x) * 4;
+        [result appendFormat:@"%d;;%d;;%d", buffer[baseAddress], buffer[baseAddress + 1], buffer[baseAddress + 2]];
+    }
+
+    free(buffer);
+    return result;
+}
+
++ (NSString*)searchRGBMultiFromCGImageRef:(CGImageRef)img region:(CGRect)region redMin:(int)redMin redMax:(int)redMax greenMin:(int)greenMin greenMax:(int)greenMax blueMin:(int)blueMin blueMax:(int)blueMax skip:(int)skip limit:(int)limit {
+    int x = region.origin.x;
+    int y = region.origin.y;
+
+    int width = region.size.width;
+    int height = region.size.height;
+
+    unsigned char *buffer = renderImageRegionToBuffer(img, region, width, height);
+    if (!buffer)
+    {
+        return nil;
+    }
+
+    long count = 0;
+    int collected = 0;
+    NSMutableString *points = [NSMutableString string];
+    for (int currentY = 0; currentY < height; currentY += skip + 1)
+    {
+        for (int currentX = 0; currentX < width; currentX += skip + 1)
+        {
+            size_t baseAddress = ((size_t)currentY * (size_t)width + (size_t)currentX) * 4;
+
+            unsigned char red = buffer[baseAddress];
+            unsigned char green = buffer[baseAddress + 1];
+            unsigned char blue = buffer[baseAddress + 2];
+
+            if (red >= redMin && red <= redMax && green >= greenMin && green <= greenMax && blue >= blueMin && blue <= blueMax)
+            {
+                count++;
+                if (limit > 0 && collected < limit)
+                {
+                    [points appendFormat:@";;%d;;%d", x + currentX, y + currentY];
+                    collected++;
+                }
+            }
+        }
+    }
+
+    free(buffer);
+    return [NSString stringWithFormat:@"%ld%@", count, points];
+}
 
 @end

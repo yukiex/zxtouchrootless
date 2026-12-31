@@ -359,6 +359,67 @@ class zxtouch:
 
         return True, {"x": result[1][0], "y": result[1][1], "red": result[1][2], "green": result[1][3], "blue": result[1][4]}
 
+    def pick_colors(self, points):
+        """Get the rgb values of many pixels from a single screen capture
+
+        :param points: iterable of (x, y) tuples, at most 1000 points
+        :return: Result tuple: (success?, error_message/list of (red, green, blue)
+                 int tuples in the same order as points; out-of-screen points
+                 come back as (-1, -1, -1))
+        """
+        points = [(int(x), int(y)) for x, y in points]
+        if not 1 <= len(points) <= 1000:
+            raise ValueError("pick_colors takes between 1 and 1000 points")
+
+        payload = [len(points)]
+        for x, y in points:
+            payload.append(x)
+            payload.append(y)
+        self.s.send(datahandler.format_socket_data(tasktypes.TASK_COLOR_PICKER_MULTI, *payload))
+        result = self._recv_response()
+        if not result[0]:
+            return False, result[1]
+
+        values = [int(v) for v in result[1]]
+        if len(values) != len(points) * 3:
+            return False, "Malformed pick_colors response: expected %d values, got %d" % (len(points) * 3, len(values))
+        return True, [(values[i], values[i + 1], values[i + 2]) for i in range(0, len(values), 3)]
+
+    def search_color_multi(self, region, red_min, red_max, green_min, green_max, blue_min, blue_max, pixel_to_skip = 0, limit = 0):
+        """Count pixels matching an rgb range in a region, from one capture
+
+        Args:
+            region: a tuple containing start_x, start_y, width, height of the region to search. Format: (x, y, width, height)
+            red_min: min value of the red color of the point to search.
+            red_max: max value of the red color of the point to search.
+            green_min: min value of the green color of the point to search.
+            green_max: max value of the green color of the point to search.
+            blue_min: min value of the blue color of the point to search.
+            blue_max: max value of the blue color of the point to search.
+            pixel_to_skip: how many pixel to skip when searching (same as search_color).
+            limit: maximum number of matching coordinates to return.
+                   0 or negative returns only the count.
+
+        Returns:
+            Result tuple: (success?, error_message/return value)
+
+            On success the return value is {"count": total matches,
+            "points": [(x, y), ...]} with at most limit points.
+        """
+        if len(region) != 4:
+            raise RuntimeError("The format of the region should be (x, y, width, height)")
+
+        self.s.send(datahandler.format_socket_data(tasktypes.TASK_COLOR_SEARCHER, colorsearchtasktypes.SEARCH_RGB_MULTI_POINT, region[0], region[1], region[2], region[3], red_min, red_max, green_min, green_max, blue_min, blue_max, pixel_to_skip, limit))
+        result = self._recv_response()
+        if not result[0]:
+            return False, result[1]
+
+        values = [int(v) for v in result[1]]
+        if not values or (len(values) - 1) % 2 != 0:
+            return False, "Malformed search_color_multi response"
+        points = [(values[i], values[i + 1]) for i in range(1, len(values), 2)]
+        return True, {"count": values[0], "points": points}
+
 
 
     def show_keyboard(self):

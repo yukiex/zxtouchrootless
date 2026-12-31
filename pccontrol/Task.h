@@ -30,6 +30,8 @@
 #define TASK_VIDEO_STREAM 31
 // <timeout ms>;;<command>, otherwise the same as TASK_RUN_SHELL.
 #define TASK_RUN_SHELL_TIMEOUT 32
+// <count>;;<x1>;;<y1>;;<x2>;;<y2>;;... (count <= 1000). One capture for all points.
+#define TASK_COLOR_PICKER_MULTI 33
 
 
 // Used only by zxtouch-runner on its own connection. See Runner.h.

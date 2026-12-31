@@ -172,7 +172,9 @@ device = zxtouch("127.0.0.1")  # use device IP for remote control
 | `run_shell_command` | Working |
 | `show_toast` | Working |
 | `pick_color` | Working |
+| `pick_colors` | Working (up to 1000 points, one capture) |
 | `search_color` | Working |
+| `search_color_multi` | Working (match count + coordinates, one capture) |
 | `accurate_usleep` | Working |
 | `play_script` / `force_stop_script_play` | Working |
 | `get_screen_size` / `get_screen_orientation` / `get_screen_scale` | Working |
@@ -426,6 +428,45 @@ def search_color(region, red_min, red_max, green_min, green_max, blue_min, blue_
 
     Returns:
         Result tuple. On success, result[1] is {"x", "y", "red", "green", "blue"}
+    """
+```
+
+---
+
+## Color picker (multi-point)
+
+```python
+def pick_colors(points):
+    """Get RGB values for up to 1000 pixels from a single screen capture
+
+    Args:
+        points: iterable of (x, y) tuples
+
+    Returns:
+        Result tuple. On success, result[1] is a list of (red, green, blue)
+        int tuples in the same order; out-of-screen points are (-1, -1, -1)
+    """
+```
+
+---
+
+## Color searcher (multi-point)
+
+```python
+def search_color_multi(region, red_min, red_max, green_min, green_max, blue_min, blue_max, pixel_to_skip=0, limit=0):
+    """Count pixels matching an RGB range in a region, from one capture
+
+    Args:
+        region: (x, y, width, height) tuple
+        red_min/red_max: red channel range (0-255)
+        green_min/green_max: green channel range (0-255)
+        blue_min/blue_max: blue channel range (0-255)
+        pixel_to_skip: pixels to skip between checks (0 = check every pixel)
+        limit: max matching coordinates to return (0 = count only)
+
+    Returns:
+        Result tuple. On success, result[1] is
+        {"count": total matches, "points": [(x, y), ...]}
     """
 ```
 
